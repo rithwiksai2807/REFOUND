@@ -13,6 +13,21 @@ interface LocationPickerMapProps {
 
 const DEFAULT_CENTER: [number, number] = [37.4275, -122.1701];
 
+function cleanEnv(val: string | undefined): string {
+  return (val || '')
+    .trim()
+    .replace(/[,;]+$/, '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .trim();
+}
+
+function getMapTilerKey(): string {
+  return cleanEnv(
+    (import.meta.env as unknown as Record<string, string | undefined>).VITE_MAPTILER_API_KEY
+  );
+}
+
 export const LocationPickerMap: React.FC<LocationPickerMapProps> = ({
   latitude,
   longitude,
@@ -39,10 +54,22 @@ export const LocationPickerMap: React.FC<LocationPickerMapProps> = ({
       zoomControl: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
-    }).addTo(map);
+    const mapTilerKey = getMapTilerKey();
+    if (mapTilerKey) {
+      L.tileLayer(
+        `https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key=${encodeURIComponent(mapTilerKey)}`,
+        {
+          tileSize: 512,
+          zoomOffset: -1,
+          minZoom: 1,
+          maxZoom: 20,
+          attribution:
+            '<a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener noreferrer">&copy; MapTiler</a> ' +
+            '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">&copy; OpenStreetMap contributors</a>',
+          crossOrigin: true,
+        }
+      ).addTo(map);
+    }
 
     if (!readonly && onChange) {
       map.on('click', (e: L.LeafletMouseEvent) => {
@@ -112,9 +139,16 @@ export const LocationPickerMap: React.FC<LocationPickerMapProps> = ({
     }
   }, [latitude, longitude, secondaryMarker, primaryLabel]);
 
+  const hasMapTilerKey = Boolean(getMapTilerKey());
+
   return (
     <div className="relative rounded-2xl overflow-hidden border border-[#E8EBE7] bg-white">
       <div ref={containerRef} className={`w-full ${heightClass}`} />
+      {!hasMapTilerKey && (
+        <div className="pointer-events-none absolute top-3 right-3 z-[400] bg-amber-50/95 border border-amber-200 rounded-xl px-3 py-1.5 text-xs font-medium text-amber-900 shadow-subtle">
+          Set <code className="font-mono">VITE_MAPTILER_API_KEY</code> in <code className="font-mono">.env</code> to load MapTiler street tiles
+        </div>
+      )}
       {!readonly && (
         <div className="absolute bottom-3 left-3 z-[400] bg-white/95 backdrop-blur-sm border border-[#E8EBE7] rounded-xl px-3 py-1.5 text-xs font-medium text-[#202522] shadow-subtle">
           Click anywhere on the map to pin coordinates
