@@ -441,30 +441,10 @@ router.post('/verify', async (req, res) => {
     return;
   }
 
-  let sess = demoVerifications.get(parsed.data.session_id);
+  const sess = demoVerifications.get(parsed.data.session_id);
   if (!sess) {
-    // Stateless fallback for serverless environments (e.g. Vercel) if /run and /verify hit different instances
-    const pairMap: Record<string, { pairId: string; lost: ItemReportRecord; found: ItemReportRecord }> = {
-      'demo-verif-pair-backpack': { pairId: 'pair-backpack', lost: DEMO_REPORTS[0], found: DEMO_REPORTS[1] },
-      'demo-verif-pair-bottle': { pairId: 'pair-bottle', lost: DEMO_REPORTS[2], found: DEMO_REPORTS[3] },
-    };
-    const fallbackPair = pairMap[parsed.data.session_id];
-    if (!fallbackPair) {
-      res.status(404).json({ error: 'Demo session expired. Click "Run AI Matching Demo" first.' });
-      return;
-    }
-    const verif = await generateVerificationQuestions({
-      lostReport: fallbackPair.lost,
-      foundReport: fallbackPair.found,
-    });
-    sess = {
-      id: parsed.data.session_id,
-      pairId: fallbackPair.pairId,
-      lostReport: fallbackPair.lost,
-      foundReport: fallbackPair.found,
-      questions: verif.questions,
-      expectedCriteria: verif.expectedCriteria,
-    };
+    res.status(404).json({ error: 'Demo session expired. Click "Run AI Matching Demo" first.' });
+    return;
   }
 
   const evaluation = await evaluateVerificationResponses({

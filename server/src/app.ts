@@ -41,28 +41,9 @@ export function createApp(deps: AppDependencies = {}) {
       contentSecurityPolicy: false,
     })
   );
-  const allowedOrigins = new Set(
-    env.clientUrl
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
-  if (process.env.VERCEL_URL) {
-    allowedOrigins.add(`https://${process.env.VERCEL_URL}`);
-  }
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    allowedOrigins.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
-  }
-
   app.use(
     cors({
-      origin: (origin, cb) => {
-        if (!origin || allowedOrigins.has(origin) || origin.endsWith('.vercel.app')) {
-          cb(null, true);
-          return;
-        }
-        cb(new Error('Not allowed by CORS'));
-      },
+      origin: env.clientUrl.split(',').map((s) => s.trim()),
       credentials: true,
     })
   );
@@ -82,9 +63,9 @@ export function createApp(deps: AppDependencies = {}) {
   app.use('/api/admin', createAdminRouter(repo, authMiddleware));
   app.use('/api/demo', demoRoutes);
 
-  // Serve built Vite SPA in Cloud Run / standalone Node deployments (Vercel CDN handles static files)
+  // Serve built Vite SPA in Cloud Run / production single-container deployments
   const clientDistDir = path.resolve(__dirname, '../../client/dist');
-  if (!process.env.VERCEL && fs.existsSync(clientDistDir)) {
+  if (fs.existsSync(clientDistDir)) {
     app.use(express.static(clientDistDir));
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api')) return next();

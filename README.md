@@ -162,15 +162,3 @@ npm run typecheck
      --set-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=your-project,FIREBASE_STORAGE_BUCKET=your-project.firebasestorage.app,CLIENT_URL=https://your-cloud-run-url.a.run.app" \
      --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest"
    ```
-
----
-
-## Deploying to Vercel
-
-RE:FOUND supports single-project deployment on Vercel (both the Vite frontend in `client/dist` and the Express backend via `api/index.ts` configured in `vercel.json`):
-
-1. Import the GitHub repository in the Vercel dashboard (Framework Preset: **Other** — `vercel.json` handles `installCommand`, `buildCommand`, `outputDirectory`, and `/api/*` rewrites automatically).
-2. Add the required Environment Variables in Vercel (**Project Settings -> Environment Variables**):
-   - **Server-only:** `NODE_ENV=production`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (keep `\n` escaped newlines)
-   - **Frontend (`VITE_*`):** `VITE_API_URL=/api`, `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, `VITE_CLOUDINARY_CLOUD_NAME`, `VITE_CLOUDINARY_UPLOAD_PRESET`
-3. Deploy, then add your generated `*.vercel.app` domain in **Firebase Console -> Authentication -> Settings -> Authorized domains**.
