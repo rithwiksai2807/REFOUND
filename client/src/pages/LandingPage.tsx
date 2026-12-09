@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -119,6 +119,15 @@ export const LandingPage: React.FC = () => {
   const [statsData, setStatsData] = useState<PublicStatsResponse | null>(null);
   const [selectedAgentIdx, setSelectedAgentIdx] = useState(0);
   const [heroStage, setHeroStage] = useState<'analyzing' | 'matched' | 'notified'>('matched');
+  const location = useLocation();
+
+  useEffect(() => {
+    if (!location.hash) return;
+    const el = document.querySelector(location.hash);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [location.hash]);
 
   useEffect(() => {
     apiRequest<PublicStatsResponse>('/public/stats')

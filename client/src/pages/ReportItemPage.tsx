@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -37,6 +37,17 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
 
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
+  const previewsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    previewsRef.current = previews;
+  }, [previews]);
+
+  useEffect(() => {
+    return () => {
+      previewsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
 
   const [locationDescription, setLocationDescription] = useState('');
   const [latitude, setLatitude] = useState<number | null>(37.4275);
@@ -68,12 +79,15 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
     });
 
     const combined = [...files, ...valid].slice(0, 5);
+    previews.forEach((url) => URL.revokeObjectURL(url));
     setFiles(combined);
     setPreviews(combined.map((f) => URL.createObjectURL(f)));
+    e.target.value = '';
   };
 
   const removeImage = (idx: number) => {
     const nextFiles = files.filter((_, i) => i !== idx);
+    previews.forEach((url) => URL.revokeObjectURL(url));
     setFiles(nextFiles);
     setPreviews(nextFiles.map((f) => URL.createObjectURL(f)));
   };
