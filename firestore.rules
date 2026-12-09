@@ -1,0 +1,108 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role == 'admin'
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.account_status == 'active';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // User Profiles: users can read own profile; cannot self-elevate role or account_status
+    match /profiles/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.role == 'user'
+        && request.resource.data.account_status == 'active';
+      allow update: if isAdmin() || (
+        isOwner(userId)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.account_status == resource.data.account_status
+      );
+      allow delete: if false;
+    }
+
+    // Public/non-confidential item reports: only owner or admin may read directly;
+    // public directory & cross-user matching are served via sanitized Express API.
+    match /item_reports/{reportId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.is_demo == false;
+      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+    }
+
+    // Confidential ownership details (private_details, storage_notes): strictly owner or admin
+    match /report_secrets/{reportId} {
+      allow read, write: if isAdmin() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/item_reports/$(reportId))
+        && get(/databases/$(database)/documents/item_reports/$(reportId)).data.user_id == request.auth.uid
+      );
+    }
+
+    // AI Analyses, Matches, Verification Sessions, Recovery Requests, Agent Logs:
+    // Managed by trusted backend Admin SDK; direct client writes forbidden.
+    match /ai_analyses/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /matches/{matchId} {
+      allow read: if isAdmin() || (
+        isSignedIn()
+        && (resource.data.lost_user_id == request.auth.uid || resource.data.found_user_id == request.auth.uid)
+      );
+      allow write: if false;
+    }
+
+    // Never expose expected_criteria directly via Firestore client SDK
+    match /verification_sessions/{sessionId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /recovery_requests/{recoveryId} {
+      allow read: if isAdmin() || (
+        isSignedIn()
+        && (resource.data.owner_id == request.auth.uid || resource.data.finder_id == request.auth.uid)
+      );
+      allow write: if false;
+    }
+
+    // Notifications: users can read and mark their own notifications as read
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_read']);
+      allow create, delete: if false;
+    }
+
+    match /agent_execution_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /system_config/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /moderation_flags/{flagId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.reporter_id == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.reporter_id == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+  }
+}

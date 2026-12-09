@@ -1,0 +1,18 @@
+{
+  "name": "refound-ecosystem",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RE:FOUND — AI-Powered Intelligent Lost & Found Ecosystem (Firebase + Gemini + Cloud Run)",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c green,cyan \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
+    "test": "npm --prefix server test",
+    "start": "node server/dist/index.js"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

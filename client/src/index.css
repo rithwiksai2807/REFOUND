@@ -1,0 +1,54 @@
+@import "leaflet/dist/leaflet.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #F8F8F4;
+    color: #202522;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  :focus-visible {
+    outline: 2px solid #176B4D;
+    outline-offset: 2px;
+  }
+}
+
+.font-numeric {
+  font-family: 'Space Grotesk', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F8F8F4;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D6DBD4;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B4BDB0;
+}
+
+/* Leaflet map polish */
+.leaflet-container {
+  font-family: 'Inter', sans-serif !important;
+  border-radius: 14px;
+  z-index: 1;
+}
