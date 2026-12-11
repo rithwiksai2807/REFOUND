@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
-import { AgentLogEntry, ItemReportRecord, MatchingWeights } from '../types/domain.js';
+import { AgentLogEntry, ItemReportRecord, MatchingWeights, PrivateOwnershipQuestion } from '../types/domain.js';
 import {
   AiAnalysisRecord,
   DataRepository,
+  FinderMatchAnswerRecord,
   ModerationFlagRecord,
   PaginatedResult,
   ProfileRecord,
@@ -55,12 +56,16 @@ export class InMemoryRepository implements DataRepository {
 
   async createReport(
     report: Omit<ItemReportRecord, 'id' | 'created_at' | 'updated_at'>,
-    secrets: { private_details: string | null; storage_notes: string | null },
+    secrets: {
+      private_details: string | null;
+      storage_notes: string | null;
+      private_questions?: PrivateOwnershipQuestion[];
+    },
     contentHash: string
   ): Promise<ItemReportRecord> {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    const { private_details: _p, storage_notes: _s, ...pub } = report;
+    const { private_details: _p, storage_notes: _s, private_questions: _q, ...pub } = report;
     const full = { ...pub, id, content_hash: contentHash, created_at: now, updated_at: now };
     this.reports.set(id, full);
     this.secrets.set(id, {
@@ -68,6 +73,8 @@ export class InMemoryRepository implements DataRepository {
       user_id: report.user_id,
       private_details: secrets.private_details,
       storage_notes: secrets.storage_notes,
+      private_questions: secrets.private_questions || [],
+      finder_answers_by_match: {},
     });
     return { ...full, ...secrets };
   }
@@ -81,7 +88,26 @@ export class InMemoryRepository implements DataRepository {
       ...r,
       private_details: s?.private_details ?? null,
       storage_notes: s?.storage_notes ?? null,
+      private_questions: s?.private_questions ?? [],
     };
+  }
+
+  async saveFinderMatchAnswers(
+    foundReportId: string,
+    matchId: string,
+    record: FinderMatchAnswerRecord
+  ): Promise<void> {
+    const existing = this.secrets.get(foundReportId);
+    if (!existing) return;
+    existing.finder_answers_by_match = {
+      ...(existing.finder_answers_by_match || {}),
+      [matchId]: record,
+    };
+  }
+
+  async getFinderMatchAnswers(foundReportId: string, matchId: string): Promise<FinderMatchAnswerRecord | null> {
+    const existing = this.secrets.get(foundReportId);
+    return existing?.finder_answers_by_match?.[matchId] || null;
   }
 
   async findRecentDuplicateReport(userId: string, reportType: 'lost' | 'found', contentHash: string) {

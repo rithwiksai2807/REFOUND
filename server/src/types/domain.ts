@@ -126,6 +126,25 @@ export interface VerificationQuestion {
   topic: string;
 }
 
+export interface PrivateOwnershipQuestion {
+  id: string;
+  prompt: string;
+  answer: string;
+}
+
+export interface PublicQuestionPrompt {
+  id: string;
+  prompt: string;
+}
+
+export interface PrivateAnswerComparisonResult {
+  decision: 'Verified' | 'Needs Clarification';
+  similarity_score: number;
+  reasoning: string;
+  clarification_prompt: string | null;
+  used_fallback: boolean;
+}
+
 export interface VerificationCriteria {
   question_id: string;
   expected_evidence: string;
@@ -150,6 +169,7 @@ export interface ItemReportRecord {
   colour: string | null;
   distinctive_features: string | null;
   private_details?: string | null;
+  private_questions?: PrivateOwnershipQuestion[];
   latitude: number | null;
   longitude: number | null;
   location_description: string;

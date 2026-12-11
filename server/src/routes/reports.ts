@@ -1,14 +1,41 @@
 import crypto from 'node:crypto';
 import { RequestHandler, Router } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
+import { isVisionUncertain, resolveReportObjectIdentity } from '../agents/objectCompatibility.js';
 import { computeReportContentHash, orchestrateReportPipeline } from '../agents/orchestrator.js';
+import { suggestOwnerPrivateQuestions } from '../agents/verificationAgent.js';
+import { runVisionAgent } from '../agents/visionAgent.js';
 import { requireAuth } from '../middleware/auth.js';
 import { aiPipelineLimiter } from '../middleware/rateLimit.js';
 import { defaultRepo } from '../repositories/firestoreRepo.js';
 import { DataRepository } from '../repositories/types.js';
-import { ITEM_CATEGORIES } from '../types/domain.js';
-import { MAX_IMAGES_PER_REPORT } from '../utils/imageValidation.js';
+import { ITEM_CATEGORIES, ItemCategory } from '../types/domain.js';
+import {
+  ALLOWED_IMAGE_MIMES,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGES_PER_REPORT,
+  validateUploadedImage,
+} from '../utils/imageValidation.js';
 import { sanitizePublicReport } from '../utils/sanitizers.js';
+
+const suggestUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!ALLOWED_IMAGE_MIMES.has(file.mimetype)) {
+      cb(new Error('Unsupported image format. Use JPEG, PNG, WebP, or GIF.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const privateQuestionSchema = z.object({
+  id: z.string().trim().min(1).max(40),
+  prompt: z.string().trim().min(3, 'Question prompt must be at least 3 characters').max(300),
+  answer: z.string().trim().min(1, 'Answer is required for each private question').max(600),
+});
 
 const createReportSchema = z.object({
   report_type: z.enum(['lost', 'found']),
@@ -19,6 +46,7 @@ const createReportSchema = z.object({
   colour: z.string().trim().max(80).optional().nullable(),
   distinctive_features: z.string().trim().max(600).optional().nullable(),
   private_details: z.string().trim().max(1200).optional().nullable(),
+  private_questions: z.array(privateQuestionSchema).max(5).optional(),
   latitude: z.number().min(-90).max(90).optional().nullable(),
   longitude: z.number().min(-180).max(180).optional().nullable(),
   location_description: z.string().trim().min(2, 'Location description is required').max(300),
@@ -29,6 +57,8 @@ const createReportSchema = z.object({
   image_urls: z.array(z.string().url()).max(MAX_IMAGES_PER_REPORT).optional(),
   async_processing: z.boolean().optional(),
 });
+
+const activeReprocessReports = new Set<string>();
 
 export function createReportsRouter(
   repo: DataRepository = defaultRepo,
@@ -80,6 +110,92 @@ export function createReportsRouter(
       res.status(500).json({ error: 'Failed to load report details.' });
     }
   });
+
+  router.post(
+    '/suggest-questions',
+    authMiddleware,
+    suggestUpload.single('image'),
+    async (req, res) => {
+      try {
+        const itemName = typeof req.body?.item_name === 'string' ? req.body.item_name.trim() : '';
+        const rawCategory = typeof req.body?.category === 'string' ? req.body.category : 'Other';
+        const category: ItemCategory = (ITEM_CATEGORIES as readonly string[]).includes(rawCategory)
+          ? (rawCategory as ItemCategory)
+          : 'Other';
+        const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+        const distinctiveFeatures =
+          typeof req.body?.distinctive_features === 'string' ? req.body.distinctive_features.trim() : '';
+        const colour = typeof req.body?.colour === 'string' ? req.body.colour.trim() : null;
+        const brand = typeof req.body?.brand === 'string' ? req.body.brand.trim() : null;
+
+        let visionOutput = null;
+        let hasLiveVision = false;
+        let visionError: string | null = null;
+
+        if (req.file) {
+          const v = validateUploadedImage({
+            buffer: req.file.buffer,
+            declaredMime: req.file.mimetype,
+            originalName: req.file.originalname,
+          });
+          if (!v.valid) {
+            res.status(400).json({ error: v.reason || 'Invalid uploaded image.' });
+            return;
+          }
+          const dataUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+          const visionRes = await runVisionAgent(
+            { item_name: itemName || category, category, colour, brand, distinctive_features: distinctiveFeatures || null },
+            [dataUrl]
+          );
+          hasLiveVision = visionRes.status === 'completed' && !visionRes.output.used_fallback;
+          visionOutput = hasLiveVision ? visionRes.output : null;
+          if (!hasLiveVision) {
+            visionError = visionRes.error || 'AI vision analysis was unavailable for the uploaded image.';
+          }
+        }
+
+        const suggested = await suggestOwnerPrivateQuestions({
+          itemName,
+          category,
+          description,
+          distinctiveFeatures,
+          visionOutput,
+          imageProvided: Boolean(req.file),
+        });
+
+        const resolved = resolveReportObjectIdentity(
+          { item_name: itemName, category, description, distinctive_features: distinctiveFeatures || null },
+          visionOutput
+        );
+        const uncertainty = isVisionUncertain(
+          { images: req.file ? [{ id: 'preview', image_url: 'memory' }] : [] },
+          visionOutput
+        );
+
+        res.json({
+          questions: suggested.questions,
+          identity: suggested.identity,
+          source: suggested.source,
+          image_provided: Boolean(req.file),
+          image_analyzed: suggested.imageAnalyzed,
+          image_analysis_error: visionError,
+          detected_object: visionOutput ? visionOutput.detected_object : null,
+          predicted_category: visionOutput ? visionOutput.predicted_category : null,
+          visual_warning:
+            resolved.visualTextConflict ||
+            (req.file && !hasLiveVision
+              ? `Image analysis was unavailable (${visionError || 'AI vision offline'}); generated questions from item details instead.`
+              : req.file && uncertainty.uncertain
+              ? uncertainty.reason
+              : null),
+          used_fallback: suggested.usedFallback || (Boolean(req.file) && !hasLiveVision),
+        });
+      } catch (err) {
+        console.error('[SuggestQuestions] Error:', err);
+        res.status(500).json({ error: 'Unable to tailor item-specific questions right now.' });
+      }
+    }
+  );
 
   router.post('/', authMiddleware, aiPipelineLimiter, async (req, res) => {
     const parsed = createReportSchema.safeParse(req.body);
@@ -139,29 +255,16 @@ export function createReportsRouter(
         {
           private_details: payload.private_details || null,
           storage_notes: payload.report_type === 'found' ? payload.storage_notes || null : null,
+          private_questions:
+            payload.report_type === 'lost' ? payload.private_questions || [] : [],
         },
         contentHash
       );
 
-      if (payload.async_processing) {
-        void orchestrateReportPipeline(created.id, repo).catch((e) =>
-          console.error('[AsyncOrchestration] Failed:', e)
-        );
-        res.status(201).json({ report: created, orchestration: { async: true } });
-        return;
-      }
-
-      let orchestrationResult = null;
-      try {
-        orchestrationResult = await orchestrateReportPipeline(created.id, repo);
-      } catch (aiErr) {
-        console.error('[Orchestration] Pipeline error (report preserved):', aiErr);
-      }
-
-      const refreshed = (await repo.getReportById(created.id, true)) || created;
+      // Save the report and private answers first; AI matching runs only when explicitly triggered.
       res.status(201).json({
-        report: refreshed,
-        orchestration: orchestrationResult,
+        report: created,
+        orchestration: null,
       });
     } catch (err) {
       console.error('[CreateReport] Error:', err);
@@ -176,23 +279,66 @@ export function createReportsRouter(
   });
 
   router.post('/:id/reprocess', authMiddleware, aiPipelineLimiter, async (req, res) => {
+    const reportId = String(req.params.id);
+    if (activeReprocessReports.has(reportId)) {
+      res.status(409).json({ error: 'AI matching is already running for this report.' });
+      return;
+    }
+
     try {
-      const reportId = String(req.params.id);
-      const report = await repo.getReportById(reportId);
+      const report = await repo.getReportById(reportId, true);
       if (!report) {
         res.status(404).json({ error: 'Report not found.' });
         return;
       }
       if (report.user_id !== req.user!.id && req.user!.role !== 'admin') {
-        res.status(403).json({ error: 'Only the report owner or an administrator can trigger reprocessing.' });
+        res.status(403).json({ error: 'Only the report owner or an administrator can trigger matching.' });
         return;
       }
 
-      const result = await orchestrateReportPipeline(report.id, repo, { forceReanalyze: true });
-      res.json({ orchestration: result });
+      activeReprocessReports.add(reportId);
+      let result;
+      try {
+        result = await orchestrateReportPipeline(report.id, repo, { forceReanalyze: true });
+      } finally {
+        activeReprocessReports.delete(reportId);
+      }
+
+      const userMatches = await repo.listMatchesForUser(report.user_id, 20);
+      const relevantMatches = userMatches.filter(
+        (m) => m.lost_report_id === report.id || m.found_report_id === report.id
+      );
+
+      const matches = await Promise.all(
+        relevantMatches.map(async (m) => {
+          const [lostWithSecrets, foundPublic, finderVerif] = await Promise.all([
+            repo.getReportById(m.lost_report_id, true),
+            repo.getReportById(m.found_report_id, false),
+            repo.getFinderMatchAnswers(m.found_report_id, m.id),
+          ]);
+          return {
+            ...m,
+            userRoleInMatch: m.lost_user_id === req.user!.id ? 'owner' : 'finder',
+            lost_report: lostWithSecrets
+              ? sanitizePublicReport(lostWithSecrets, req.user!.id, req.user!.role)
+              : null,
+            found_report: foundPublic
+              ? sanitizePublicReport(foundPublic, req.user!.id, req.user!.role)
+              : null,
+            // Expose ONLY question prompts (never owner answers) to the matched finder
+            owner_question_prompts: (lostWithSecrets?.private_questions || []).map(({ id, prompt }) => ({
+              id,
+              prompt,
+            })),
+            finder_verification: finderVerif,
+          };
+        })
+      );
+
+      res.json({ orchestration: result, matches });
     } catch (err) {
       console.error('[ReprocessReport] Error:', err);
-      res.status(500).json({ error: 'Failed to reprocess report.' });
+      res.status(500).json({ error: 'Failed to run AI matching for report.' });
     }
   });
 

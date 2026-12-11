@@ -5,6 +5,9 @@ import {
   ArrowLeft,
   CheckCircle2,
   HelpCircle,
+  KeyRound,
+  Loader2,
+  Send,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
@@ -19,18 +22,88 @@ export const MatchDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [match, setMatch] = useState<MatchRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [finderAnswers, setFinderAnswers] = useState<Record<string, string>>({});
+  const [submittingFinder, setSubmittingFinder] = useState(false);
   const { pushToast } = useToast();
   const navigate = useNavigate();
 
   useEffect(() => {
     if (!id) return;
     apiRequest<{ match: MatchRecord }>(`/matches/${id}`)
-      .then((res) => setMatch(res.match))
+      .then((res) => {
+        setMatch(res.match);
+        const existingMap: Record<string, string> = {};
+        for (const r of res.match.finder_verification?.responses || []) {
+          existingMap[r.question_id] = r.answer;
+        }
+        setFinderAnswers(existingMap);
+      })
       .catch((err) =>
         pushToast({ title: 'Unable to load match', description: String(err), variant: 'error' })
       )
       .finally(() => setLoading(false));
   }, [id]);
+
+  const handleFinderAnswersSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!match || !match.owner_question_prompts?.length) return;
+    const responses = match.owner_question_prompts.map((q) => ({
+      question_id: q.id,
+      answer: (finderAnswers[q.id] || '').trim(),
+    }));
+    if (responses.some((r) => !r.answer)) {
+      pushToast({
+        title: 'Answer all prompts',
+        description: 'Please describe what you observe on the physical item for each question.',
+        variant: 'error',
+      });
+      return;
+    }
+    setSubmittingFinder(true);
+    try {
+      const res = await apiRequest<{
+        evaluation: {
+          decision: 'Verified' | 'Needs Clarification';
+          similarity_score: number;
+          reasoning: string;
+          clarification_prompt: string | null;
+          used_fallback: boolean;
+        };
+        finder_verification: NonNullable<MatchRecord['finder_verification']>;
+      }>(`/matches/${match.id}/finder-answers`, {
+        method: 'POST',
+        body: JSON.stringify({ responses }),
+      });
+      setMatch((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: res.evaluation.decision === 'Verified' ? 'verified' : prev.status,
+              finder_verification: res.finder_verification,
+            }
+          : prev
+      );
+      pushToast({
+        title:
+          res.evaluation.decision === 'Verified'
+            ? 'Answers matched owner proof'
+            : 'Clarification requested',
+        description:
+          res.evaluation.decision === 'Verified'
+            ? 'Ownership verified semantically. You can coordinate handover in the Recovery Center.'
+            : res.evaluation.clarification_prompt || 'Please provide additional physical detail.',
+        variant: res.evaluation.decision === 'Verified' ? 'success' : 'info',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Verification check failed',
+        description: String(err),
+        variant: 'error',
+      });
+    } finally {
+      setSubmittingFinder(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -103,6 +176,15 @@ export const MatchDetailPage: React.FC = () => {
                   Start Ownership Verification
                 </button>
               )}
+            {(match.status === 'verified' || match.status === 'recovered') && (
+              <Link
+                to="/recovery"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#DDF3E8] text-[#176B4D] text-sm font-semibold hover:bg-[#C6F36B]/50"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Go to Recovery Center
+              </Link>
+            )}
             {(match.status === 'verified' || match.status === 'recovered') && (
               <Link
                 to="/recovery"
@@ -271,6 +353,98 @@ export const MatchDetailPage: React.FC = () => {
                   : null
               }
             />
+          </div>
+        )}
+
+        {/* Finder Private Ownership Questions */}
+        {match.userRoleInMatch === 'finder' && (match.owner_question_prompts?.length ?? 0) > 0 && (
+          <div className="bg-white border border-[#E8EBE7] rounded-2xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#176B4D]" />
+                <h3 className="font-display font-bold text-base text-[#202522]">
+                  Private Ownership Questions (Physical Verification)
+                </h3>
+              </div>
+              {match.finder_verification?.evaluation?.decision && (
+                <StatusBadge status={match.finder_verification.evaluation.decision} />
+              )}
+            </div>
+
+            <p className="text-xs text-[#747B75] leading-relaxed">
+              The lost-item owner set these private questions to help confirm a match. Their expected answers remain strictly hidden. Describe what you observe on the physical item in your own words — different phrasing with the same meaning is accepted.
+            </p>
+
+            {match.finder_verification?.evaluation && (
+              <div
+                className={`rounded-xl border p-4 text-xs space-y-1.5 ${
+                  match.finder_verification.evaluation.decision === 'Verified'
+                    ? 'bg-[#DDF3E8] border-[#176B4D]/25 text-[#176B4D]'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span>
+                    {match.finder_verification.evaluation.decision === 'Verified'
+                      ? 'Verified — Descriptions align semantically'
+                      : 'Needs Clarification — Please add a little more detail'}
+                  </span>
+                  <span className="font-numeric">
+                    {match.finder_verification.evaluation.similarity_score}% semantic alignment
+                  </span>
+                </div>
+                <p>{match.finder_verification.evaluation.reasoning}</p>
+                {match.finder_verification.evaluation.clarification_prompt && (
+                  <p className="font-medium">
+                    Clarification needed: {match.finder_verification.evaluation.clarification_prompt}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {match.finder_verification?.evaluation?.decision !== 'Verified' && (
+              <form onSubmit={handleFinderAnswersSubmit} className="space-y-3">
+                {match.owner_question_prompts?.map((q, idx) => (
+                  <div key={q.id} className="space-y-1.5">
+                    <label
+                      htmlFor={`finder-q-${q.id}`}
+                      className="block text-xs font-semibold text-[#202522]"
+                    >
+                      Question {idx + 1}: {q.prompt}
+                    </label>
+                    <input
+                      id={`finder-q-${q.id}`}
+                      type="text"
+                      value={finderAnswers[q.id] || ''}
+                      onChange={(e) =>
+                        setFinderAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                      }
+                      placeholder="Describe what you observe on the found item..."
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F8F4] border border-[#E8EBE7] text-sm focus:outline-none focus:border-[#176B4D]"
+                    />
+                  </div>
+                ))}
+                <button
+                  type="submit"
+                  disabled={submittingFinder}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#176B4D] text-white text-xs font-semibold hover:bg-[#11513A] disabled:opacity-60"
+                >
+                  {submittingFinder ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Comparing answers...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-4 h-4" />
+                      {match.finder_verification?.evaluation?.decision === 'Needs Clarification'
+                        ? 'Submit Clarified Answers'
+                        : 'Submit Physical Answers'}
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
           </div>
         )}
 

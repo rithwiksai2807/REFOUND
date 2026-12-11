@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { getDb } from '../lib/firebase.js';
-import { AgentLogEntry, ItemReportRecord, MatchingWeights } from '../types/domain.js';
+import { AgentLogEntry, ItemReportRecord, MatchingWeights, PrivateOwnershipQuestion } from '../types/domain.js';
 import {
   AiAnalysisRecord,
   DataRepository,
+  FinderMatchAnswerRecord,
   ModerationFlagRecord,
   PaginatedResult,
   ProfileRecord,
@@ -62,7 +63,11 @@ export class FirestoreRepository implements DataRepository {
 
   async createReport(
     report: Omit<ItemReportRecord, 'id' | 'created_at' | 'updated_at'>,
-    secrets: { private_details: string | null; storage_notes: string | null },
+    secrets: {
+      private_details: string | null;
+      storage_notes: string | null;
+      private_questions?: PrivateOwnershipQuestion[];
+    },
     contentHash: string
   ): Promise<ItemReportRecord> {
     const now = new Date().toISOString();
@@ -75,7 +80,7 @@ export class FirestoreRepository implements DataRepository {
       updated_at: now,
     };
 
-    const { private_details: _p, storage_notes: _s, ...publicDoc } = record;
+    const { private_details: _p, storage_notes: _s, private_questions: _q, ...publicDoc } = record;
     const batch = this.db().batch();
     batch.set(this.db().collection('item_reports').doc(id), publicDoc);
     batch.set(this.db().collection('report_secrets').doc(id), {
@@ -83,6 +88,7 @@ export class FirestoreRepository implements DataRepository {
       user_id: report.user_id,
       private_details: secrets.private_details,
       storage_notes: secrets.storage_notes,
+      private_questions: secrets.private_questions || [],
     });
     await batch.commit();
 
@@ -90,6 +96,7 @@ export class FirestoreRepository implements DataRepository {
       ...publicDoc,
       private_details: secrets.private_details,
       storage_notes: secrets.storage_notes,
+      private_questions: secrets.private_questions || [],
     };
   }
 
@@ -103,9 +110,37 @@ export class FirestoreRepository implements DataRepository {
         const s = secretSnap.data()!;
         report.private_details = (s.private_details as string | null) ?? null;
         report.storage_notes = (s.storage_notes as string | null) ?? null;
+        report.private_questions = Array.isArray(s.private_questions)
+          ? (s.private_questions as PrivateOwnershipQuestion[])
+          : [];
       }
     }
     return report;
+  }
+
+  async saveFinderMatchAnswers(
+    foundReportId: string,
+    matchId: string,
+    record: FinderMatchAnswerRecord
+  ): Promise<void> {
+    await this.db()
+      .collection('report_secrets')
+      .doc(foundReportId)
+      .set(
+        {
+          finder_answers_by_match: {
+            [matchId]: record,
+          },
+        },
+        { merge: true }
+      );
+  }
+
+  async getFinderMatchAnswers(foundReportId: string, matchId: string): Promise<FinderMatchAnswerRecord | null> {
+    const snap = await this.db().collection('report_secrets').doc(foundReportId).get();
+    if (!snap.exists) return null;
+    const map = snap.data()?.finder_answers_by_match as Record<string, FinderMatchAnswerRecord> | undefined;
+    return map?.[matchId] || null;
   }
 
   async findRecentDuplicateReport(

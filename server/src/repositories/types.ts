@@ -3,6 +3,8 @@ import {
   DescriptionAgentOutput,
   ItemReportRecord,
   MatchingWeights,
+  PrivateAnswerComparisonResult,
+  PrivateOwnershipQuestion,
   VisionAgentOutput,
 } from '../types/domain.js';
 
@@ -17,11 +19,21 @@ export interface ProfileRecord {
   updated_at: string;
 }
 
+export interface FinderMatchAnswerRecord {
+  match_id: string;
+  finder_id: string;
+  responses: Array<{ question_id: string; answer: string }>;
+  evaluation: PrivateAnswerComparisonResult | null;
+  updated_at: string;
+}
+
 export interface ReportSecretsRecord {
   report_id: string;
   user_id: string;
   private_details: string | null;
   storage_notes: string | null;
+  private_questions?: PrivateOwnershipQuestion[];
+  finder_answers_by_match?: Record<string, FinderMatchAnswerRecord>;
 }
 
 export interface AiAnalysisRecord {
@@ -139,10 +151,20 @@ export interface DataRepository {
   // Reports & Secrets
   createReport(
     report: Omit<ItemReportRecord, 'id' | 'created_at' | 'updated_at'>,
-    secrets: { private_details: string | null; storage_notes: string | null },
+    secrets: {
+      private_details: string | null;
+      storage_notes: string | null;
+      private_questions?: PrivateOwnershipQuestion[];
+    },
     contentHash: string
   ): Promise<ItemReportRecord>;
   getReportById(id: string, includeSecrets?: boolean): Promise<ItemReportRecord | null>;
+  saveFinderMatchAnswers(
+    foundReportId: string,
+    matchId: string,
+    record: FinderMatchAnswerRecord
+  ): Promise<void>;
+  getFinderMatchAnswers(foundReportId: string, matchId: string): Promise<FinderMatchAnswerRecord | null>;
   findRecentDuplicateReport(
     userId: string,
     reportType: 'lost' | 'found',

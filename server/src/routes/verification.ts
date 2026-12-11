@@ -67,7 +67,16 @@ export function createVerificationRouter(
       }
 
       const startedAt = Date.now();
-      const generated = await generateVerificationQuestions({ lostReport, foundReport });
+      const [lostAnalysis, foundAnalysis] = await Promise.all([
+        repo.getAnalysis(m.lost_report_id),
+        repo.getAnalysis(m.found_report_id),
+      ]);
+      const generated = await generateVerificationQuestions({
+        lostReport,
+        foundReport,
+        lostVision: lostAnalysis?.vision_output || null,
+        foundVision: foundAnalysis?.vision_output || null,
+      });
 
       const session = await repo.createVerification({
         match_id: m.id,

@@ -14,6 +14,7 @@ import { runDescriptionAgent } from './descriptionAgent.js';
 import { runLocationAgent } from './locationAgent.js';
 import { runMatchingAgent } from './matchingAgent.js';
 import { runNotificationAgent } from './notificationAgent.js';
+import { checkCandidateObjectCompatibility } from './objectCompatibility.js';
 import { runTemporalAgent } from './temporalAgent.js';
 import { runVisionAgent } from './visionAgent.js';
 
@@ -47,8 +48,20 @@ export function computePreFilterCandidateScore(
   lost: ItemReportRecord,
   found: ItemReportRecord,
   loc: LocationAgentOutput,
-  temp: TemporalAgentOutput
+  temp: TemporalAgentOutput,
+  lostVision?: VisionAgentOutput | null,
+  foundVision?: VisionAgentOutput | null
 ): number {
+  const objectCompat = checkCandidateObjectCompatibility({
+    lostReport: lost,
+    foundReport: found,
+    lostVision,
+    foundVision,
+  });
+  if (!objectCompat.compatible) {
+    return 0;
+  }
+
   let score = 0;
   if (lost.category === found.category) score += 35;
   else if (
@@ -226,13 +239,20 @@ export async function orchestrateReportPipeline(
   const rawCandidates = await repo.listCandidateOppositeReports(oppositeType, report.is_demo, 40);
   const eligible = rawCandidates.filter((c) => report.is_demo || c.user_id !== report.user_id);
 
-  // Stage A: Cheap Location + Temporal + Deterministic Pre-Filter BEFORE expensive Gemini Matching calls
+  // Stage A: Cheap Location + Temporal + Strict Object Compatibility Pre-Filter BEFORE expensive Gemini Matching calls
   const preScored = eligible.map((candidate) => {
     const lostReport = report.report_type === 'lost' ? report : candidate;
     const foundReport = report.report_type === 'found' ? report : candidate;
     const locOutput = runLocationAgent(lostReport, foundReport);
     const tempOutput = runTemporalAgent(lostReport, foundReport);
-    const preScore = computePreFilterCandidateScore(lostReport, foundReport, locOutput, tempOutput);
+    const preScore = computePreFilterCandidateScore(
+      lostReport,
+      foundReport,
+      locOutput,
+      tempOutput,
+      report.report_type === 'lost' ? visionOutput : null,
+      report.report_type === 'found' ? visionOutput : null
+    );
     return { candidate, lostReport, foundReport, locOutput, tempOutput, preScore };
   });
 

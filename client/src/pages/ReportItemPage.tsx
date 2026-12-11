@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -8,7 +9,9 @@ import {
   ImagePlus,
   Lock,
   MapPin,
+  Plus,
   ShieldAlert,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
@@ -16,10 +19,220 @@ import { LocationPickerMap } from '../components/LocationPickerMap';
 import { useToast } from '../components/ToastProvider';
 import { apiRequest } from '../lib/api';
 import { uploadImagesToCloudinary, validateImageFile } from '../lib/cloudinary';
-import { ITEM_CATEGORIES, ItemCategory, ReportType, StorageStatus } from '../types';
+import {
+  applySuggestedQuestionsSafely,
+  EditablePrivateQuestion,
+  getImagesSignature,
+  QuestionGenerationSource,
+  shouldAutoTailorOnStep4,
+} from '../lib/privateQuestionState';
+import { ITEM_CATEGORIES, ItemCategory, MatchRecord, PrivateAnswerEvaluation, ReportType, StorageStatus } from '../types';
 
 interface ReportItemPageProps {
   reportType: ReportType;
+}
+
+function buildItemSpecificStarterQuestions(
+  itemName: string,
+  category: ItemCategory,
+  description: string,
+  distinctiveFeatures: string
+): Array<{ id: string; prompt: string; answer: string }> {
+  const combined = `${itemName} ${distinctiveFeatures} ${description}`.toLowerCase();
+  const label = itemName.trim() || category.toLowerCase();
+
+  if (/\b(dog|puppy|canine|retriever|labrador|poodle|beagle|husky|bulldog|terrier|shepherd|pug|corgi|hound)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: "What colour or style is the dog's collar, harness, or ID tag?",
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'Does the dog have distinctive coat markings around its face, chest, or paws?',
+        answer: '',
+      },
+      {
+        id: 'pq3',
+        prompt: 'Are there any visible identifying features on its ears, tail, or fur?',
+        answer: '',
+      },
+    ];
+  }
+
+  if (/\b(cat|kitten|feline|pet|bird|parrot|rabbit)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'What collar, tag, or harness details is your pet wearing?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'What distinctive coat markings, eye colour, or physical traits identify your pet?',
+        answer: '',
+      },
+    ];
+  }
+
+  if (category === 'Keys' || /\b(key|keys|keychain|keyring|keyfob)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'How many keys are visible on the ring, and what colours or sizes are they?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'What type of keychain, fob, or tag is attached to the keys?',
+        answer: '',
+      },
+      {
+        id: 'pq3',
+        prompt: 'Are there distinctive key shapes, brand stamps, or markings?',
+        answer: '',
+      },
+    ];
+  }
+
+  if (category === 'Bags' || /\b(backpack|rucksack|bag|tote|satchel|duffel|luggage|suitcase|handbag)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'What colour and style are the straps, buckles, or zipper hardware?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'How many visible compartments does the bag have, and what is inside?',
+        answer: '',
+      },
+      {
+        id: 'pq3',
+        prompt: 'Is there a visible logo, patch, label, or distinctive mark on the bag?',
+        answer: '',
+      },
+    ];
+  }
+
+  if (category === 'Wallets' || /\b(wallet|cardholder|billfold)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'What cards, photos, receipts, or non-public items are kept inside this wallet?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'Describe the interior pocket lining, stitching detail, or personal mark inside.',
+        answer: '',
+      },
+    ];
+  }
+
+  if (category === 'Electronics' || /\b(phone|iphone|android|laptop|macbook|tablet|ipad|airpods|earbuds|headphones|camera)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'What lockscreen wallpaper, engraved initials, serial suffix, or sticker identifies this device?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'Describe any protective case, accessories, or non-public physical condition details.',
+        answer: '',
+      },
+    ];
+  }
+
+  if (category === 'Identification Cards' || /\b(passport|id\s?card|license|badge)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'What issuing organization, protective sleeve, or partial name/date confirms this card?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'Describe any lanyard, sticker, or backing marks kept with the card.',
+        answer: '',
+      },
+    ];
+  }
+
+  if (/\b(shoe|shoes|sneaker|sneakers|boot|boots|sandal|sandals|footwear)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'What size label, insole detail, lace style, or sole wear identifies this footwear?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'Describe any distinctive scuff, tag, or personal marking inside the shoes.',
+        answer: '',
+      },
+    ];
+  }
+
+  if (category === 'Clothing' || /\b(pant|pants|trousers|jeans|shirt|jacket|coat|hoodie|sweater|dress|hat|cap)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'What brand label, size tag, or care-tag detail appears inside this garment?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'Describe any pocket contents, stitching, buttons, or personal alterations.',
+        answer: '',
+      },
+    ];
+  }
+
+  if (category === 'Books' || /\b(book|textbook|notebook|journal|diary|binder)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'What handwritten name, notes, sticky tabs, or annotations appear inside the book?',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'Which pages, bookmarks, or inside-cover marks uniquely identify this copy?',
+        answer: '',
+      },
+    ];
+  }
+
+  if (category === 'Jewellery' || /\b(ring|necklace|bracelet|earring|pendant|watch)\b/i.test(combined)) {
+    return [
+      {
+        id: 'pq1',
+        prompt: 'Describe the clasp type, hallmark stamp, engraving, or setting details on this piece.',
+        answer: '',
+      },
+      {
+        id: 'pq2',
+        prompt: 'What stone detail, sizing, or pouch/box is associated with this item?',
+        answer: '',
+      },
+    ];
+  }
+
+  return [
+    {
+      id: 'pq1',
+      prompt: `What distinctive physical features, labels, or markings help identify this ${label}?`,
+      answer: '',
+    },
+    {
+      id: 'pq2',
+      prompt: `What personal accessories, contents, or non-public details are associated with this ${label}?`,
+      answer: '',
+    },
+  ];
 }
 
 export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) => {
@@ -46,6 +259,7 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
   useEffect(() => {
     return () => {
       previewsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      suggestAbortRef.current?.abort();
     };
   }, []);
 
@@ -58,14 +272,50 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
   const [storageStatus, setStorageStatus] = useState<StorageStatus>('with_finder');
   const [storageNotes, setStorageNotes] = useState('');
   const [privateDetails, setPrivateDetails] = useState('');
+  const [privateQuestions, setPrivateQuestions] = useState<EditablePrivateQuestion[]>([
+    {
+      id: 'pq1',
+      prompt: 'What distinctive physical features, labels, or markings help identify this item?',
+      answer: '',
+    },
+    {
+      id: 'pq2',
+      prompt: 'What personal accessories, contents, or non-public details are associated with it?',
+      answer: '',
+    },
+  ]);
+  const privateQuestionsRef = useRef<EditablePrivateQuestion[]>(privateQuestions);
+  useEffect(() => {
+    privateQuestionsRef.current = privateQuestions;
+  }, [privateQuestions]);
+  const [questionsSource, setQuestionsSource] = useState<QuestionGenerationSource>('initial');
+  const questionsSourceRef = useRef<QuestionGenerationSource>('initial');
+  const hasGeneratedQuestionsRef = useRef(false);
+  const userEditedPromptsRef = useRef(false);
+  const analyzedImageSigRef = useRef<string | null>(null);
+  const suggestSeqRef = useRef(0);
+  const suggestAbortRef = useRef<AbortController | null>(null);
+  const [tailoringQuestions, setTailoringQuestions] = useState(false);
+  const [visualWarning, setVisualWarning] = useState<string | null>(null);
+  const [questionStatusNote, setQuestionStatusNote] = useState<{
+    tone: 'vision' | 'warning' | 'details';
+    text: string;
+  } | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [processingStage, setProcessingStage] = useState('');
-  const [result, setResult] = useState<{
-    reportId: string;
+  const [result, setResult] = useState<{ reportId: string } | null>(null);
+
+  const [matchingStatus, setMatchingStatus] = useState<'idle' | 'running' | 'completed' | 'error'>('idle');
+  const [matchingError, setMatchingError] = useState<string | null>(null);
+  const [matchingResult, setMatchingResult] = useState<{
     matchesCreated: number;
     usedFallback: boolean;
+    matches: MatchRecord[];
   } | null>(null);
+  const [finderAnswers, setFinderAnswers] = useState<Record<string, Record<string, string>>>({});
+  const [finderEval, setFinderEval] = useState<Record<string, PrivateAnswerEvaluation>>({});
+  const [submittingFinderMatchId, setSubmittingFinderMatchId] = useState<string | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(e.target.files || []);
@@ -82,6 +332,9 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
     previews.forEach((url) => URL.revokeObjectURL(url));
     setFiles(combined);
     setPreviews(combined.map((f) => URL.createObjectURL(f)));
+    if (getImagesSignature(combined) !== analyzedImageSigRef.current) {
+      setVisualWarning(null);
+    }
     e.target.value = '';
   };
 
@@ -90,6 +343,9 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
     previews.forEach((url) => URL.revokeObjectURL(url));
     setFiles(nextFiles);
     setPreviews(nextFiles.map((f) => URL.createObjectURL(f)));
+    if (getImagesSignature(nextFiles) !== analyzedImageSigRef.current) {
+      setVisualWarning(null);
+    }
   };
 
   const validateStep = (s: number): boolean => {
@@ -121,30 +377,183 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
     return true;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-    if (step < 4) {
-      if (validateStep(step)) setStep((s) => s + 1);
-      return;
+  const refreshSuggestedQuestions = async (explicitRefresh = false) => {
+    if (!isLost) return;
+
+    suggestAbortRef.current?.abort();
+    const controller = new AbortController();
+    suggestAbortRef.current = controller;
+    const requestSeq = ++suggestSeqRef.current;
+    const imageSig = getImagesSignature(files);
+    const hasUploadedImage = Boolean(files[0]);
+
+    // When no image is attached and questions were never generated yet, show item-specific prompts immediately
+    // without overwriting existing AI-generated questions or user answers.
+    if (!hasUploadedImage && !hasGeneratedQuestionsRef.current && !userEditedPromptsRef.current) {
+      const starter = buildItemSpecificStarterQuestions(
+        itemName,
+        category,
+        description,
+        distinctiveFeatures
+      );
+      setPrivateQuestions((prev) =>
+        starter.map((s, idx) => ({
+          ...s,
+          answer: prev[idx]?.answer || '',
+        }))
+      );
+      questionsSourceRef.current = 'item_details';
+      setQuestionsSource('item_details');
     }
+
+    setTailoringQuestions(true);
+    try {
+      const formData = new FormData();
+      formData.append('item_name', itemName.trim());
+      formData.append('category', category);
+      formData.append('description', description.trim());
+      formData.append('distinctive_features', distinctiveFeatures.trim());
+      if (colour.trim()) formData.append('colour', colour.trim());
+      if (brand.trim()) formData.append('brand', brand.trim());
+      if (files[0]) {
+        formData.append('image', files[0]);
+      }
+
+      const res = await apiRequest<{
+        questions: Array<{ id: string; prompt: string }>;
+        source: 'image_vision' | 'item_details';
+        image_provided: boolean;
+        image_analyzed: boolean;
+        image_analysis_error: string | null;
+        detected_object: string | null;
+        visual_warning: string | null;
+      }>('/reports/suggest-questions', {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      });
+
+      if (requestSeq !== suggestSeqRef.current) return;
+
+      setVisualWarning(res.visual_warning || null);
+
+      const nextSource: 'image_vision' | 'item_details' = res.image_analyzed ? 'image_vision' : 'item_details';
+      const applied = applySuggestedQuestionsSafely({
+        currentQuestions: privateQuestionsRef.current,
+        currentSource: questionsSourceRef.current,
+        nextPrompts: res.questions || [],
+        nextSource,
+        explicitRefresh,
+        requestSeq,
+        latestSeq: suggestSeqRef.current,
+      });
+
+      if (applied.updated) {
+        privateQuestionsRef.current = applied.questions;
+        setPrivateQuestions(applied.questions);
+        questionsSourceRef.current = applied.source;
+        setQuestionsSource(applied.source);
+        hasGeneratedQuestionsRef.current = true;
+        if (res.image_analyzed) {
+          analyzedImageSigRef.current = imageSig;
+        }
+        if (explicitRefresh) {
+          userEditedPromptsRef.current = false;
+        }
+      }
+
+      if (res.image_analyzed) {
+        setQuestionStatusNote({
+          tone: 'vision',
+          text: `Generated from uploaded photo analysis${res.detected_object ? ` (Detected: ${res.detected_object})` : ''}.`,
+        });
+      } else if (res.image_provided) {
+        setQuestionStatusNote({
+          tone: 'warning',
+          text: `Image analysis unavailable (${res.image_analysis_error || 'fallback active'}) — generated from item details instead.`,
+        });
+      } else {
+        setQuestionStatusNote({
+          tone: 'details',
+          text: 'No photograph uploaded — generated from item details (attach a photo in Step 2 for image-based questions).',
+        });
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (requestSeq !== suggestSeqRef.current) return;
+
+      // Never overwrite valid AI-generated questions or user answers if a refresh/suggestion request fails
+      if (!hasGeneratedQuestionsRef.current && questionsSourceRef.current === 'initial') {
+        const fallback = buildItemSpecificStarterQuestions(
+          itemName,
+          category,
+          description,
+          distinctiveFeatures
+        );
+        setPrivateQuestions((prev) =>
+          fallback.map((s, idx) => ({
+            ...s,
+            answer: prev[idx]?.answer || '',
+          }))
+        );
+        questionsSourceRef.current = 'item_details';
+        setQuestionsSource('item_details');
+      }
+
+      setQuestionStatusNote({
+        tone: 'warning',
+        text: hasUploadedImage
+          ? 'AI image analysis could not be completed — existing questions preserved without simulating image analysis.'
+          : 'Question assistant unavailable — using item-detail questions while preserving your answers.',
+      });
+    } finally {
+      if (requestSeq === suggestSeqRef.current) {
+        setTailoringQuestions(false);
+      }
+    }
+  };
+
+  const handleStepAdvance = () => {
+    if (submitting || step >= 4) return;
+    if (validateStep(step)) {
+      const nextStep = Math.min(4, step + 1);
+      setStep(nextStep);
+      if (
+        shouldAutoTailorOnStep4({
+          isLost: nextStep === 4 && isLost,
+          hasGeneratedQuestions: hasGeneratedQuestionsRef.current,
+          currentImageSignature: getImagesSignature(files),
+          analyzedImageSignature: analyzedImageSigRef.current,
+          userEditedPrompts: userEditedPromptsRef.current,
+        })
+      ) {
+        void refreshSuggestedQuestions(false);
+      }
+    }
+  };
+
+  const handleSaveReport = async () => {
+    if (submitting || step !== 4) return;
     if (!validateStep(1) || !validateStep(2) || !validateStep(3)) return;
 
     setSubmitting(true);
     try {
+      const preparedQuestions = isLost
+        ? privateQuestions
+            .map((q) => ({ id: q.id, prompt: q.prompt.trim(), answer: q.answer.trim() }))
+            .filter((q) => q.prompt.length > 0 && q.answer.length > 0)
+        : [];
+
       let uploadedUrls: string[] = [];
       if (files.length > 0) {
         setProcessingStage('Uploading validated images to Cloudinary...');
         uploadedUrls = await uploadImagesToCloudinary(files);
       }
 
-      setProcessingStage(
-        'Saving report and running 8-Agent AI Pipeline (Vision → Description → Location + Temporal → Matching)...'
-      );
+      setProcessingStage('Saving report and private verification details securely...');
 
       const res = await apiRequest<{
         report: { id: string };
-        orchestration: { matchesCreated: number; usedFallback: boolean } | null;
       }>('/reports', {
         method: 'POST',
         body: JSON.stringify({
@@ -156,6 +565,7 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
           colour: colour.trim() || null,
           distinctive_features: distinctiveFeatures.trim() || null,
           private_details: privateDetails.trim() || null,
+          private_questions: preparedQuestions,
           latitude,
           longitude,
           location_description: locationDescription.trim(),
@@ -167,18 +577,14 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
         }),
       });
 
-      setResult({
-        reportId: res.report.id,
-        matchesCreated: res.orchestration?.matchesCreated ?? 0,
-        usedFallback: Boolean(res.orchestration?.usedFallback),
-      });
+      setResult({ reportId: res.report.id });
+      setMatchingStatus('idle');
+      setMatchingError(null);
+      setMatchingResult(null);
 
       pushToast({
         title: `${isLost ? 'Lost' : 'Found'} report saved`,
-        description:
-          (res.orchestration?.matchesCreated ?? 0) > 0
-            ? `AI identified ${res.orchestration?.matchesCreated} potential match(es)!`
-            : 'Your report is active and will automatically match against incoming reports.',
+        description: 'Click "Start AI Matching" below whenever you are ready to search for matches.',
         variant: 'success',
       });
     } catch (err) {
@@ -193,41 +599,251 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
     }
   };
 
+  const handleStartMatching = async () => {
+    if (!result || matchingStatus === 'running' || matchingStatus === 'completed') return;
+    setMatchingStatus('running');
+    setMatchingError(null);
+    try {
+      const res = await apiRequest<{
+        orchestration: { matchesCreated: number; usedFallback: boolean };
+        matches: MatchRecord[];
+      }>(`/reports/${result.reportId}/reprocess`, {
+        method: 'POST',
+      });
+
+      setMatchingResult({
+        matchesCreated: res.orchestration?.matchesCreated ?? res.matches.length,
+        usedFallback: Boolean(res.orchestration?.usedFallback),
+        matches: res.matches || [],
+      });
+      setMatchingStatus('completed');
+      pushToast({
+        title: 'AI Matching complete',
+        description:
+          (res.orchestration?.matchesCreated ?? res.matches.length) > 0
+            ? `Identified ${res.orchestration?.matchesCreated ?? res.matches.length} potential match(es).`
+            : 'No candidate matches crossed the threshold yet.',
+        variant: 'success',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to run AI matching.';
+      setMatchingError(msg);
+      setMatchingStatus('error');
+      pushToast({ title: 'AI Matching failed', description: msg, variant: 'error' });
+    }
+  };
+
+  const handleFinderAnswerSubmit = async (matchId: string, prompts: Array<{ id: string }>) => {
+    const current = finderAnswers[matchId] || {};
+    const responses = prompts
+      .map((q) => ({ question_id: q.id, answer: (current[q.id] || '').trim() }))
+      .filter((r) => r.answer.length > 0);
+
+    if (responses.length === 0 || responses.some((r) => r.answer.length < 2)) {
+      pushToast({
+        title: 'Please answer the owner verification questions based on the physical item',
+        variant: 'error',
+      });
+      return;
+    }
+
+    setSubmittingFinderMatchId(matchId);
+    try {
+      const res = await apiRequest<{ evaluation: PrivateAnswerEvaluation }>(
+        `/matches/${matchId}/finder-answers`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ responses }),
+        }
+      );
+      setFinderEval((prev) => ({ ...prev, [matchId]: res.evaluation }));
+      pushToast({
+        title:
+          res.evaluation.decision === 'Verified'
+            ? 'Ownership Verified!'
+            : 'Clarification Requested',
+        description: res.evaluation.reasoning,
+        variant: res.evaluation.decision === 'Verified' ? 'success' : 'info',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Could not evaluate answers',
+        description: err instanceof Error ? err.message : 'Try again shortly.',
+        variant: 'error',
+      });
+    } finally {
+      setSubmittingFinderMatchId(null);
+    }
+  };
+
   if (result) {
     return (
       <AppShell title={isLost ? 'Lost Report Submitted' : 'Found Report Submitted'}>
-        <div className="max-w-2xl mx-auto bg-white border border-[#E8EBE7] rounded-3xl p-8 text-center space-y-5 shadow-card">
-          <div className="w-14 h-14 rounded-2xl bg-[#DDF3E8] text-[#176B4D] flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-7 h-7" />
-          </div>
-          <h2 className="font-display text-2xl font-bold text-[#202522]">
-            Report Indexed &amp; Analyzed by RE:FOUND Agents
-          </h2>
-          <p className="text-sm text-[#747B75] leading-relaxed">
-            {result.matchesCreated > 0
-              ? `Our Multi-Agent Matching Engine identified ${result.matchesCreated} candidate match(es) across opposite reports.`
-              : 'No candidate matches crossed the threshold yet. We will notify you in real time as soon as a matching report arrives.'}
-          </p>
-          {result.usedFallback && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
-              Notice: Deterministic fallback scoring was used for part of this run because Gemini AI was not configured or temporarily unavailable.
+        <div className="max-w-2xl mx-auto space-y-6">
+          <div className="bg-white border border-[#E8EBE7] rounded-3xl p-8 text-center space-y-5 shadow-card">
+            <div className="w-14 h-14 rounded-2xl bg-[#DDF3E8] text-[#176B4D] flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-7 h-7" />
             </div>
-          )}
-          <div className="flex flex-wrap justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => navigate('/matches')}
-              className="px-5 py-2.5 rounded-xl bg-[#176B4D] text-white text-sm font-semibold hover:bg-[#11513A]"
-            >
-              Open AI Matching Center
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/dashboard')}
-              className="px-5 py-2.5 rounded-xl bg-[#F8F8F4] border border-[#E8EBE7] text-[#202522] text-sm font-semibold"
-            >
-              Return to Dashboard
-            </button>
+            <h2 className="font-display text-2xl font-bold text-[#202522]">
+              {isLost ? 'Lost' : 'Found'} Report &amp; Private Proof Saved
+            </h2>
+            <p className="text-sm text-[#747B75] leading-relaxed">
+              Your report and confidential details have been stored securely. AI matching does not run automatically—click{' '}
+              <strong className="text-[#202522]">Start AI Matching</strong> below when you are ready to scan for matches.
+            </p>
+
+            {matchingStatus === 'idle' || matchingStatus === 'error' ? (
+              <div className="space-y-3 pt-1">
+                {matchingError && (
+                  <div
+                    role="alert"
+                    className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-800 flex items-center justify-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{matchingError}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleStartMatching}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#176B4D] text-white text-sm font-semibold hover:bg-[#11513A] shadow-subtle"
+                >
+                  <Sparkles className="w-4 h-4 text-[#C6F36B]" />
+                  Start AI Matching
+                </button>
+              </div>
+            ) : matchingStatus === 'running' ? (
+              <div className="rounded-2xl border border-[#176B4D]/25 bg-[#DDF3E8]/50 p-4 flex items-center justify-center gap-3">
+                <Cpu className="w-5 h-5 text-[#176B4D] animate-spin shrink-0" />
+                <span className="text-xs font-semibold text-[#176B4D]">
+                  Running 8-Agent AI Matching Pipeline (Vision → Description → Location + Temporal → Matching)...
+                </span>
+              </div>
+            ) : matchingResult ? (
+              <div className="space-y-4 text-left bg-[#F8F8F4] border border-[#E8EBE7] rounded-2xl p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[#202522]">AI Matching Complete</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#DDF3E8] text-[#176B4D] text-xs font-bold">
+                    {matchingResult.matchesCreated} Match(es)
+                  </span>
+                </div>
+                <p className="text-xs text-[#747B75]">
+                  {matchingResult.matchesCreated > 0
+                    ? `Our Multi-Agent Matching Engine identified ${matchingResult.matchesCreated} candidate match(es).`
+                    : 'No candidate matches crossed the threshold yet. Check back in the AI Matching Center as new reports arrive.'}
+                </p>
+                {matchingResult.usedFallback && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
+                    Notice: Deterministic fallback scoring was used for part of this run because Gemini AI was not configured or temporarily unavailable.
+                  </div>
+                )}
+
+                {/* For Found Items: show owner's private verification questions (never owner answers!) */}
+                {!isLost &&
+                  matchingResult.matches
+                    .filter((m) => (m.owner_question_prompts || []).length > 0)
+                    .map((m) => {
+                      const prompts = m.owner_question_prompts || [];
+                      const ev = finderEval[m.id];
+                      return (
+                        <div
+                          key={m.id}
+                          className="bg-white border border-[#176B4D]/25 rounded-2xl p-4 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#176B4D]">
+                                Potential Matching Lost Report
+                              </span>
+                              <p className="text-sm font-bold text-[#202522]">
+                                {m.lost_report?.item_name || 'Matched Lost Item'} ({Math.round(m.overall_score)}% match)
+                              </p>
+                            </div>
+                            <Lock className="w-4 h-4 text-[#176B4D] shrink-0" />
+                          </div>
+                          <p className="text-xs text-[#59605A]">
+                            Answer the owner&apos;s private questions based on the physical item you found. The owner&apos;s answers are never shown.
+                          </p>
+
+                          {ev && (
+                            <div
+                              className={`rounded-xl p-3 text-xs border ${
+                                ev.decision === 'Verified'
+                                  ? 'bg-[#DDF3E8]/60 border-[#176B4D]/25 text-[#176B4D]'
+                                  : 'bg-amber-50 border-amber-200 text-amber-900'
+                              }`}
+                            >
+                              <p className="font-bold">
+                                {ev.decision === 'Verified'
+                                  ? `Verified (${ev.similarity_score}% semantic similarity)`
+                                  : 'Clarification Requested'}
+                              </p>
+                              <p className="mt-1 text-[#202522]">{ev.reasoning}</p>
+                              {ev.clarification_prompt && (
+                                <p className="mt-1 font-medium">{ev.clarification_prompt}</p>
+                              )}
+                            </div>
+                          )}
+
+                          {ev?.decision !== 'Verified' && (
+                            <div className="space-y-3">
+                              {prompts.map((q) => (
+                                <div key={q.id} className="space-y-1">
+                                  <label
+                                    htmlFor={`finder-q-${m.id}-${q.id}`}
+                                    className="block text-xs font-semibold text-[#202522]"
+                                  >
+                                    {q.prompt}
+                                  </label>
+                                  <input
+                                    id={`finder-q-${m.id}-${q.id}`}
+                                    type="text"
+                                    value={finderAnswers[m.id]?.[q.id] || ''}
+                                    onChange={(e) =>
+                                      setFinderAnswers((prev) => ({
+                                        ...prev,
+                                        [m.id]: { ...(prev[m.id] || {}), [q.id]: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Describe what you see on the physical item..."
+                                    className="w-full px-3 py-2 rounded-xl border border-[#E8EBE7] bg-[#F8F8F4] text-xs focus:outline-none focus:border-[#176B4D]"
+                                  />
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                disabled={submittingFinderMatchId === m.id}
+                                onClick={() => handleFinderAnswerSubmit(m.id, prompts)}
+                                className="px-4 py-2 rounded-xl bg-[#176B4D] text-white text-xs font-semibold hover:bg-[#11513A] disabled:opacity-60"
+                              >
+                                {submittingFinderMatchId === m.id
+                                  ? 'Comparing Answers...'
+                                  : 'Submit Physical Answers'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => navigate('/matches')}
+                className="px-5 py-2.5 rounded-xl bg-white border border-[#E8EBE7] text-[#202522] text-sm font-semibold hover:border-[#176B4D]/40"
+              >
+                Open AI Matching Center
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard')}
+                className="px-5 py-2.5 rounded-xl bg-[#F8F8F4] border border-[#E8EBE7] text-[#202522] text-sm font-semibold"
+              >
+                Return to Dashboard
+              </button>
+            </div>
           </div>
         </div>
       </AppShell>
@@ -270,7 +886,10 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
           ))}
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-white border border-[#E8EBE7] rounded-3xl p-6 sm:p-8 shadow-subtle space-y-6">
+        <form
+          onSubmit={(e) => e.preventDefault()}
+          className="bg-white border border-[#E8EBE7] rounded-3xl p-6 sm:p-8 shadow-subtle space-y-6"
+        >
           {step === 1 && (
             <div className="space-y-4">
               <h2 className="font-display text-lg font-bold text-[#202522]">1. Item Identification</h2>
@@ -545,6 +1164,147 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
                 />
               </div>
 
+              {/* Private Ownership-Verification Questions */}
+              {isLost ? (
+                <div className="pt-3 border-t border-[#E8EBE7] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#176B4D]">
+                        Private Ownership Questions
+                      </h3>
+                      <p className="text-[11px] text-[#747B75] mt-0.5">
+                        Add questions &amp; your confidential answers. If a match is found, the finder answers the same questions—your answers are never exposed.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={tailoringQuestions}
+                        onClick={() => void refreshSuggestedQuestions(true)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#F8F8F4] border border-[#E8EBE7] text-[#202522] text-xs font-semibold hover:border-[#176B4D]/40 disabled:opacity-50"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[#176B4D]" />
+                        {tailoringQuestions ? 'Tailoring...' : 'Refresh Item Questions'}
+                      </button>
+                      {privateQuestions.length < 5 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            userEditedPromptsRef.current = true;
+                            hasGeneratedQuestionsRef.current = true;
+                            setPrivateQuestions((prev) => [
+                              ...prev,
+                              {
+                                id: `pq${prev.length + 1}_${Date.now().toString().slice(-4)}`,
+                                prompt: '',
+                                answer: '',
+                              },
+                            ]);
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#DDF3E8] text-[#176B4D] text-xs font-semibold hover:bg-[#cbead9]"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Question
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {tailoringQuestions && (
+                    <div className="rounded-xl bg-[#DDF3E8]/50 border border-[#176B4D]/20 px-3 py-2 text-xs text-[#176B4D] flex items-center gap-2">
+                      <Cpu className="w-4 h-4 animate-spin shrink-0" />
+                      <span>
+                        {files[0]
+                          ? 'Analyzing your uploaded photograph to generate image-specific ownership questions...'
+                          : 'Tailoring item-specific ownership questions from your report details...'}
+                      </span>
+                    </div>
+                  )}
+
+                  {!tailoringQuestions && questionStatusNote && (
+                    <div
+                      className={`rounded-xl px-3 py-2 text-xs border flex items-center gap-2 ${
+                        questionStatusNote.tone === 'vision' || questionsSource === 'image_vision'
+                          ? 'bg-[#DDF3E8]/50 border-[#176B4D]/25 text-[#176B4D]'
+                          : questionStatusNote.tone === 'warning'
+                          ? 'bg-amber-50 border-amber-200 text-amber-900'
+                          : 'bg-[#F8F8F4] border-[#E8EBE7] text-[#59605A]'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>{questionStatusNote.text}</span>
+                    </div>
+                  )}
+
+                  {visualWarning && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{visualWarning}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    {privateQuestions.map((q, idx) => (
+                      <div
+                        key={q.id}
+                        className="rounded-2xl border border-[#E8EBE7] bg-[#F8F8F4]/50 p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#202522]">
+                            Private Question {idx + 1}
+                          </span>
+                          {privateQuestions.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                userEditedPromptsRef.current = true;
+                                hasGeneratedQuestionsRef.current = true;
+                                setPrivateQuestions((prev) => prev.filter((item) => item.id !== q.id));
+                              }}
+                              className="text-[11px] text-[#747B75] hover:text-rose-700"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={q.prompt}
+                          onChange={(e) => {
+                            userEditedPromptsRef.current = true;
+                            hasGeneratedQuestionsRef.current = true;
+                            setPrivateQuestions((prev) =>
+                              prev.map((item) => (item.id === q.id ? { ...item, prompt: e.target.value } : item))
+                            );
+                          }}
+                          placeholder="Question shown to a matched finder based on this item..."
+                          className="w-full px-3 py-2 rounded-xl border border-[#E8EBE7] bg-white text-xs focus:outline-none focus:border-[#176B4D]"
+                        />
+                        <input
+                          type="text"
+                          value={q.answer}
+                          onChange={(e) => {
+                            hasGeneratedQuestionsRef.current = true;
+                            setPrivateQuestions((prev) =>
+                              prev.map((item) => (item.id === q.id ? { ...item, answer: e.target.value } : item))
+                            );
+                          }}
+                          placeholder="Enter your confidential answer (never shown publicly or to the finder)..."
+                          className="w-full px-3 py-2 rounded-xl border border-[#E8EBE7] bg-white text-xs focus:outline-none focus:border-[#176B4D]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-[#E8EBE7] bg-[#F8F8F4]/60 p-4 text-xs text-[#59605A] leading-relaxed">
+                  <strong className="text-[#202522]">Private Ownership Questions:</strong> After you save this
+                  report and run AI Matching, if a matching lost report includes private verification questions,
+                  you will be shown those questions so you can answer based on the physical item (without seeing
+                  the owner&apos;s answers).
+                </div>
+              )}
+
               {/* Summary Preview */}
               <div className="rounded-2xl border border-[#E8EBE7] bg-[#F8F8F4]/70 p-4 text-xs space-y-1.5">
                 <div className="font-bold text-[#202522] text-sm mb-2">Submission Summary</div>
@@ -595,8 +1355,9 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
 
             {step < 4 ? (
               <button
+                key="continue-step-btn"
                 type="button"
-                onClick={() => validateStep(step) && setStep((s) => s + 1)}
+                onClick={handleStepAdvance}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#176B4D] text-white text-sm font-semibold hover:bg-[#11513A]"
               >
                 Continue
@@ -604,11 +1365,14 @@ export const ReportItemPage: React.FC<ReportItemPageProps> = ({ reportType }) =>
               </button>
             ) : (
               <button
-                type="submit"
+                key="save-report-btn"
+                type="button"
                 disabled={submitting}
+                onClick={handleSaveReport}
+                aria-label={`Save ${isLost ? 'Lost' : 'Found'} Report`}
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#176B4D] text-white text-sm font-semibold hover:bg-[#11513A] disabled:opacity-60 shadow-subtle"
               >
-                {submitting ? 'Running AI Matching Pipeline...' : `Submit ${isLost ? 'Lost' : 'Found'} Report`}
+                {submitting ? 'Saving Report...' : 'Save Report'}
                 <CheckCircle2 className="w-4 h-4" />
               </button>
             )}

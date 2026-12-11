@@ -56,6 +56,27 @@ export interface ItemReport {
   } | null;
 }
 
+export interface PrivateQuestionPrompt {
+  id: string;
+  prompt: string;
+}
+
+export interface PrivateAnswerEvaluation {
+  decision: 'Verified' | 'Needs Clarification';
+  similarity_score: number;
+  reasoning: string;
+  clarification_prompt: string | null;
+  used_fallback: boolean;
+}
+
+export interface FinderVerificationRecord {
+  match_id: string;
+  finder_id: string;
+  responses: Array<{ question_id: string; answer: string }>;
+  evaluation: PrivateAnswerEvaluation | null;
+  updated_at: string;
+}
+
 export interface MatchRecord {
   id: string;
   lost_report_id: string;
@@ -79,6 +100,8 @@ export interface MatchRecord {
   userRoleInMatch?: 'owner' | 'finder' | 'admin';
   lost_report?: ItemReport | null;
   found_report?: ItemReport | null;
+  owner_question_prompts?: PrivateQuestionPrompt[];
+  finder_verification?: FinderVerificationRecord | null;
   verification?: VerificationSession | null;
   recovery?: RecoveryRequest | null;
 }

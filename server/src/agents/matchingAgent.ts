@@ -9,6 +9,7 @@ import {
   TemporalAgentOutput,
   VisionAgentOutput,
 } from '../types/domain.js';
+import { checkCandidateObjectCompatibility } from './objectCompatibility.js';
 
 interface CandidateContext {
   lostReport: ItemReportRecord;
@@ -134,6 +135,13 @@ export async function runMatchingAgent(ctx: CandidateContext): Promise<MatchingA
   const attrEval = computeCategoryAndAttributesScore(lostReport, foundReport);
   const missingInfo: string[] = [...attrEval.missing];
 
+  const objectCompat = checkCandidateObjectCompatibility({
+    lostReport,
+    foundReport,
+    lostVision,
+    foundVision,
+  });
+
   if (locationResult.missing_coordinates) {
     missingInfo.push(locationResult.notes);
   }
@@ -147,6 +155,39 @@ export async function runMatchingAgent(ctx: CandidateContext): Promise<MatchingA
         : `Photograph missing on ${!lostReport.images?.length ? 'lost' : 'found'} report`
     );
   }
+  if (objectCompat.clarificationReason) {
+    missingInfo.push(objectCompat.clarificationReason);
+  }
+
+  const hasVisualEvidence = Boolean(
+    (lostReport.images && lostReport.images.length > 0 && lostVision && !lostVision.used_fallback) ||
+      (foundReport.images && foundReport.images.length > 0 && foundVision && !foundVision.used_fallback) ||
+      (lostVision && foundVision && lostVision.visual_tags.length > 0 && foundVision.visual_tags.length > 0)
+  );
+
+  // Strict hard gate: incompatible object identities/categories (e.g. Dog vs Pants, Wallet vs Shoes)
+  // must NEVER match regardless of colour, location, or temporal proximity.
+  if (!objectCompat.compatible) {
+    return {
+      overall_score: 0,
+      visual_score: hasVisualEvidence ? 0 : null,
+      description_score: 0,
+      category_score: 0,
+      location_score: locationResult.location_score,
+      temporal_score: temporalResult.temporal_score,
+      evidence_coverage: 100,
+      confidence_level: 'Low Confidence',
+      matching_characteristics: [],
+      conflicting_characteristics: Array.from(
+        new Set([objectCompat.reason || 'Incompatible object types', ...attrEval.conflicts])
+      ),
+      missing_information: Array.from(new Set(missingInfo)),
+      explanation: `Rejected candidate: ${objectCompat.reason || 'Object types are incompatible.'} Location, colour, or time proximity cannot override mismatched object identities.`,
+      recommended_action: 'Reject match — incompatible object types or categories.',
+      used_fallback: false,
+      model_used: 'strict-object-compatibility-gate',
+    };
+  }
 
   // Deterministic baseline scores
   const lostKeywords = lostDescription?.normalized_keywords || lostReport.description.toLowerCase().split(/\s+/);
@@ -158,14 +199,9 @@ export async function runMatchingAgent(ctx: CandidateContext): Promise<MatchingA
   );
   const fallbackDescScore = Math.min(100, Math.round((keywordSim * 0.65 + titleSim * 0.35) * 140 + (attrEval.score >= 75 ? 18 : 0)));
 
-  const hasVisualEvidence = Boolean(
-    (lostReport.images && lostReport.images.length > 0 && lostVision && !lostVision.used_fallback) ||
-      (foundReport.images && foundReport.images.length > 0 && foundVision && !foundVision.used_fallback) ||
-      (lostVision && foundVision && lostVision.visual_tags.length > 0 && foundVision.visual_tags.length > 0)
-  );
-
+  const fallbackVisualScoreStart = hasVisualEvidence && lostVision && foundVision;
   let fallbackVisualScore: number | null = null;
-  if (hasVisualEvidence && lostVision && foundVision) {
+  if (fallbackVisualScoreStart && lostVision && foundVision) {
     const tagSim = jaccardScore(lostVision.visual_tags, foundVision.visual_tags);
     const colorSim = jaccardScore(lostVision.primary_colors, foundVision.primary_colors);
     const objSim = jaccardScore(
@@ -185,11 +221,18 @@ export async function runMatchingAgent(ctx: CandidateContext): Promise<MatchingA
   let usedFallback = true;
   let modelUsed = 'weighted-deterministic-fallback';
   let geminiError: string | undefined;
+  let geminiObjectCompatible = true;
+  let geminiObjectRejectionReason: string | null = null;
+  let geminiVisualUncertain = false;
 
   if (client) {
     try {
       const prompt = `You are the RE:FOUND Matching Agent. Compare a Lost Item report and a Found Item report strictly based on provided evidence.
-Do NOT invent facts. Do NOT treat missing fields as mismatches.
+CRITICAL OBJECT COMPATIBILITY RULES:
+1. First verify whether the physical object/animal shown in the Vision Output and item name/category are the SAME fundamental object type (e.g., Dog vs Dog = compatible; Keys vs Keys = compatible; Dog vs Pants = INCOMPATIBLE; Wallet vs Shoes = INCOMPATIBLE).
+2. NEVER let shared colour, location proximity, date/time, or incidental keywords override an incompatible object identity! If incompatible, set "object_compatible": false and scores to 0.
+3. If image recognition is uncertain/unclear or a photo conflicts with the report text, set "is_visual_uncertain": true and recommend clarification rather than high confidence.
+4. Do NOT invent facts. Do NOT treat missing fields as mismatches.
 
 LOST ITEM:
 - Name: ${lostReport.item_name}
@@ -221,15 +264,21 @@ SPATIAL & TEMPORAL AGENT INPUTS:
 
 Return ONLY valid JSON:
 {
+  "object_compatible": boolean,
+  "object_incompatibility_reason": "null if compatible, or brief reason why objects cannot match",
+  "is_visual_uncertain": boolean,
   "visual_score": ${hasVisualEvidence ? 'number 0-100' : 'null'},
   "description_score": number 0-100,
   "matching_characteristics": ["specific matching evidence points"],
   "conflicting_characteristics": ["genuine conflicts only, never missing info"],
   "explanation": "2-3 sentence transparent, non-overclaiming evidence summary explaining why these may or may not be the same item.",
-  "recommended_action": "concise next step (e.g., Initiate ownership verification with private details check / Hold for manual review / Unlikely match)"
+  "recommended_action": "concise next step (e.g., Initiate ownership verification / Request clarification / Reject incompatible match)"
 }`;
 
       const { data: parsed, modelUsed: actualModel } = await generateGeminiJson<{
+        object_compatible?: boolean;
+        object_incompatibility_reason?: string | null;
+        is_visual_uncertain?: boolean;
         visual_score: number | null;
         description_score: number;
         matching_characteristics: string[];
@@ -238,9 +287,16 @@ Return ONLY valid JSON:
         recommended_action: string;
       }>({
         parts: [prompt],
-        temperature: 0.15,
+        temperature: 0.1,
       });
       modelUsed = actualModel;
+      if (parsed.object_compatible === false) {
+        geminiObjectCompatible = false;
+        geminiObjectRejectionReason = parsed.object_incompatibility_reason || 'AI Vision/Matching identified incompatible object types.';
+      }
+      if (parsed.is_visual_uncertain === true) {
+        geminiVisualUncertain = true;
+      }
 
       if (hasVisualEvidence && typeof parsed.visual_score === 'number') {
         visualScore = Math.max(0, Math.min(100, Math.round(parsed.visual_score)));
@@ -263,6 +319,28 @@ Return ONLY valid JSON:
     }
   } else {
     geminiError = 'GEMINI_API_KEY missing or placeholder.';
+  }
+
+  if (!geminiObjectCompatible) {
+    return {
+      overall_score: 0,
+      visual_score: hasVisualEvidence ? 0 : null,
+      description_score: 0,
+      category_score: 0,
+      location_score: locationResult.location_score,
+      temporal_score: temporalResult.temporal_score,
+      evidence_coverage: 100,
+      confidence_level: 'Low Confidence',
+      matching_characteristics: [],
+      conflicting_characteristics: Array.from(
+        new Set([geminiObjectRejectionReason || 'Incompatible object types', ...conflictingChars])
+      ),
+      missing_information: Array.from(new Set(missingInfo)),
+      explanation: `Rejected candidate: ${geminiObjectRejectionReason || 'Object types are incompatible.'}`,
+      recommended_action: 'Reject match — incompatible object types or categories.',
+      used_fallback: false,
+      model_used: modelUsed,
+    };
   }
 
   // Weighted aggregation over AVAILABLE dimensions (missing dimensions never count as 0-score mismatches)
@@ -298,12 +376,22 @@ Return ONLY valid JSON:
   matchingChars = Array.from(new Set(matchingChars));
   conflictingChars = Array.from(new Set(conflictingChars));
 
-  const confidenceLevel = determineConfidence(overallScore, evidenceCoverage, conflictingChars.length);
+  const visualUncertain = objectCompat.uncertain || geminiVisualUncertain;
+  const confidenceLevel = visualUncertain
+    ? 'Low Confidence'
+    : determineConfidence(overallScore, evidenceCoverage, conflictingChars.length);
 
   if (!explanation) {
     explanation = usedFallback
       ? `[Deterministic Fallback] Scored ${overallScore}% overall across ${evidenceCoverage}% available evidence dimensions. ${matchingChars.length ? `Aligned on: ${matchingChars.slice(0, 3).join('; ')}.` : ''} ${conflictingChars.length ? `Note conflicts: ${conflictingChars[0]}.` : ''}`
       : `Scored ${overallScore}% overall across ${evidenceCoverage}% available evidence.`;
+  }
+
+  if (visualUncertain && !recommendedAction) {
+    recommendedAction =
+      'Visual recognition is uncertain — request clarification or additional clear photographs before treating this as a confident match.';
+  } else if (visualUncertain) {
+    recommendedAction = `Clarification needed before confirming: ${recommendedAction}`;
   }
 
   if (!recommendedAction) {
@@ -312,7 +400,7 @@ Return ONLY valid JSON:
         ? 'Start secure ownership verification to confirm private identifying details.'
         : confidenceLevel === 'Medium Confidence'
         ? 'Review side-by-side evidence and initiate verification if details align.'
-        : 'Low match confidence — monitor for stronger candidates or dismiss if unrelated.';
+        : 'Low match confidence — request clarification or monitor for stronger candidates.';
   }
 
   return {

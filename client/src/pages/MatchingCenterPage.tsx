@@ -263,9 +263,21 @@ export const MatchingCenterPage: React.FC = () => {
                     m.status !== 'verified' &&
                     m.status !== 'recovered' &&
                     m.userRoleInMatch === 'finder' && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#F8F8F4] border border-[#E8EBE7] text-xs font-semibold text-[#59605A]">
-                        Awaiting Owner Verification
-                      </span>
+                      (m.owner_question_prompts?.length ?? 0) > 0 ? (
+                        <Link
+                          to={`/matches/${m.id}`}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#176B4D] text-white text-xs font-semibold hover:bg-[#11513A]"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          {m.finder_verification?.evaluation?.decision === 'Needs Clarification'
+                            ? 'Add Clarification'
+                            : 'Answer Owner Questions'}
+                        </Link>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#F8F8F4] border border-[#E8EBE7] text-xs font-semibold text-[#59605A]">
+                          Awaiting Owner Verification
+                        </span>
+                      )
                     )}
                   {(m.status === 'verified' || m.status === 'recovered') && (
                     <Link

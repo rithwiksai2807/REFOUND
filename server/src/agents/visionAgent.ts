@@ -45,22 +45,25 @@ export async function runVisionAgent(
       };
     }
 
-    const prompt = `You are the RE:FOUND Vision Agent. Analyze the provided item photograph(s) objectively for lost-and-found matching.
-Reported category hint: "${report.category}".
-Do NOT invent invisible details. Only report what is visibly observable in the image.
+    const prompt = `You are the RE:FOUND Vision Agent. Identify the ACTUAL primary subject or object visibly shown in the uploaded photograph(s) for lost-and-found matching.
+Reported category hint (may be inaccurate or generic): "${report.category}". Item title hint: "${report.item_name}".
+CRITICAL RULES:
+1. Identify what is ACTUALLY in the image (e.g., if it is a dog/puppy/cat/pet, brown pants/jeans, shoes, keys, wallet, backpack, phone, etc.), EVEN IF it differs from the category hint. Never force an animal or unrelated item into the wrong object name.
+2. Do NOT invent invisible details, serial numbers, rust, scratches, or markings not clearly visible in the photo.
+3. If the photograph is blurry, dark, cropped, or ambiguous, state explicitly in "confidence_note" that recognition is "uncertain" and why.
 Return ONLY valid JSON matching this exact schema:
 {
-  "detected_object": "concise object type",
+  "detected_object": "concise actual object or animal type visible in photo (e.g., 'Golden Retriever dog', 'Navy blue denim pants', 'Set of metal keys')",
   "predicted_category": "one of Electronics, Bags, Wallets, Identification Cards, Books, Clothing, Accessories, Jewellery, Keys, Other",
   "primary_colors": ["visible color 1", "visible color 2"],
   "identified_brand": "visible brand/logo string if identifiable, otherwise null",
   "brand_guesses": ["visible brand/logo candidates"],
-  "material_or_finish": ["e.g., matte nylon, brushed stainless steel, leather"],
-  "distinctive_visible_features": ["scratches, stickers, patches, keychains, engravings, hardware"],
-  "other_visual_features": ["shape, strap style, screen size, cap type, closures"],
-  "condition_notes": "brief objective condition summary",
-  "visual_tags": ["searchable visual keywords"],
-  "confidence_note": "brief note on image clarity or occlusion"
+  "material_or_finish": ["e.g., matte nylon, brushed metal, fur/coat, denim, leather"],
+  "distinctive_visible_features": ["collar, coat patches, stickers, patches, keychains, visible marks only if clearly seen"],
+  "other_visual_features": ["shape, fur length, pant style, strap style, closures, size"],
+  "condition_notes": "brief objective visual condition summary",
+  "visual_tags": ["searchable visual keywords describing the actual subject"],
+  "confidence_note": "clear assessment of image clarity; include 'uncertain' if recognition is ambiguous or unclear"
 }`;
 
     const { data: parsed, modelUsed } = await generateGeminiJson<Omit<VisionAgentOutput, 'used_fallback'>>({
